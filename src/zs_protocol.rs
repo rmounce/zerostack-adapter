@@ -267,17 +267,27 @@ pub fn decode_event(f: &Frame, registered: bool) -> Option<Event> {
                 &d[17..17 + n],
             )
         }
-        (AF_AREQ, 0x84) if d.len() >= 25 && d.len() == 25 + usize::from(d[24]) => aps(
-            u16_at(d, 4),
-            u16_at(d, 2),
-            d[14],
-            d[15],
-            u16_at(d, 0),
-            d[16] & 1 != 0,
-            d[17],
-            Some(d[18] as i8),
-            &d[25..],
-        ),
+        // ... flags 16 (bit 1: APS secured), LQI 17, RSSI 18, MacSrcAddr 19, Radius 21, Len 24,
+        // Data 25..25+len, followed by a 4-byte LE µs timestamp from v1.0.4 onward.
+        (AF_AREQ, 0x84)
+            if d.len() >= 25
+                && (d.len() == 25 + usize::from(d[24])
+                    || d.len() == 25 + usize::from(d[24]) + 4) =>
+        {
+            let n = usize::from(d[24]);
+            aps(
+                u16_at(d, 4),
+                u16_at(d, 2),
+                d[14],
+                d[15],
+                u16_at(d, 0),
+                d[16] & 1 != 0,
+                d[17],
+                Some(d[18] as i8),
+                &d[25..25 + n],
+            )
+        }
+        // ... SecurityUse 19, Timestamp 20..24, TransSeqNumber 24, Len 25..27, Data, MacSrcAddr, Radius
         (AF_AREQ, 0x82) if d.len() >= 27 && d.len() >= 27 + usize::from(u16_at(d, 25)) => {
             let n = usize::from(u16_at(d, 25));
             let (nwk, ieee) = match d[4] {
@@ -1352,6 +1362,7 @@ pub(crate) mod tests {
                 payload.len() as u8,
             ]);
             d.extend_from_slice(payload);
+            d.extend_from_slice(&0x1234_5678u32.to_le_bytes());
             Frame::new(AF_AREQ, 0x84, d)
         };
         // Before endpoints are registered no event is produced.
@@ -1360,6 +1371,39 @@ pub(crate) mod tests {
             decode_event(&Frame::new(AF_AREQ, 0x84, vec![0; 26]), true),
             None
         );
+        let mut legacy_no_ts = zs_incoming(&[0x18, 0x01, 0x0A]);
+        legacy_no_ts.data.truncate(legacy_no_ts.data.len() - 4);
+        let expected_legacy = Event::Aps(ApsFrame {
+            src_nwk: 0x1234,
+            src_ieee: None,
+            src_endpoint: 1,
+            dst_endpoint: 11,
+            cluster: 6,
+            profile: 0x0104,
+            group: None,
+            broadcast: true,
+            lqi: Some(200),
+            rssi: Some(-60),
+            payload: vec![0x18, 0x01, 0x0A],
+        });
+        assert_eq!(
+            decode_event(&legacy_no_ts, true),
+            Some(expected_legacy.clone())
+        );
+        assert_eq!(
+            decode_event(&zs_incoming(&[0x18, 0x01, 0x0A]), true),
+            Some(expected_legacy)
+        );
+        for extra in [1, 2, 3, 5] {
+            let mut invalid = legacy_no_ts.clone();
+            invalid
+                .data
+                .extend_from_slice(&[0x78, 0x56, 0x34, 0x12, 0xAA][..extra]);
+            assert_eq!(decode_event(&invalid, true), None);
+        }
+        let mut truncated = legacy_no_ts.clone();
+        truncated.data.pop();
+        assert_eq!(decode_event(&truncated, true), None);
         c.registered.store(true, Ordering::Release);
         peer.send(0, zs_incoming(&[0x18, 0x02, 0x0A])).await;
         let mut leave = vec![0x34, 0x12];
