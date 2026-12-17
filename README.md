@@ -35,6 +35,10 @@ For containerized Zigbee2MQTT, mount the package into `/app/node_modules/@smligh
 
 Native optional `adapter: "zerostack"` support in `zigbee-herdsman` is proposed upstream and not yet merged. Once merged, set `adapter: "zerostack"` with a serial `/dev/...` / `COMn` path or `tcp://host:port` without `--import`; until then, use the register hook above or `createZeroStackAdapter` directly with `zigbee-herdsman ^11.2.0`.
 
+## Protocol Extensions & Telemetry
+
+See [docs/ZEROSTACK_EXTENSIONS.md](docs/ZEROSTACK_EXTENSIONS.md) for the wire specification of ZeroStack's opt-in host extensions (`SYS_ZS_CAPS`, extended `AF_DATA_CONFIRM`, `AF_INCOMING_MSG_ZS` with microsecond `timestamp` trailer, `SYS_ZS_DUP_STATS`, `SYS_ZS_TOPOLOGY_DUMP`, and fast backup/restore).
+
 ## Building from source
 
 Requires Node.js and the Rust toolchain declared in [rust-toolchain.toml](rust-toolchain.toml):
